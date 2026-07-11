@@ -1,23 +1,20 @@
 import { useCallback, useRef, useState } from "react";
-import { Link, useSearchParams } from "react-router-dom";
+import { Link } from "react-router-dom";
 import IntelligenceReportCard from "../components/IntelligenceReportCard";
-import LoadingSpinner from "../components/LoadingSpinner";
-import PageHeader from "../components/PageHeader";
 import PipelineSteps from "../components/PipelineSteps";
-import UploadBox from "../components/UploadBox";
 import VerificationResult from "../components/VerificationResult";
+import { useHaptic } from "../hooks/useHaptic";
 import { analyzeAudio } from "../services/analyzeAudio";
-import { syncClaimToMap } from "../services/map";
 import type { AudioAnalysisResult, EvidenceCard, PipelineStep } from "../types";
 import { buildEvidenceCardFromAnalysis } from "../utils/evidenceCardBuilder";
 
-type Mode = "simple" | "advanced";
+const ACCEPT = "audio/*,video/*,.mp3,.wav,.m4a,.ogg,.webm,.mp4,.mov";
 
 const PIPELINE_STEPS: Omit<PipelineStep, "status">[] = [
   { id: "upload", label: "Upload" },
   { id: "transcribe", label: "Transcription" },
-  { id: "extract", label: "Claim Extraction" },
-  { id: "regional", label: "RAG Retrieval" },
+  { id: "extract", label: "Claim extraction" },
+  { id: "regional", label: "RAG retrieval" },
   { id: "evidence", label: "Action Card" },
 ];
 
@@ -42,284 +39,184 @@ function delay(ms: number) {
 }
 
 export default function StressMode() {
-  const [searchParams, setSearchParams] = useSearchParams();
-  const initialMode: Mode =
-    searchParams.get("mode") === "advanced" ? "advanced" : "simple";
-  const [mode, setMode] = useState<Mode>(initialMode);
+  const haptic = useHaptic();
   const [steps, setSteps] = useState<PipelineStep[]>(initialSteps);
-  const [selectedFile, setSelectedFile] = useState<File | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [result, setResult] = useState<AudioAnalysisResult | null>(null);
   const [card, setCard] = useState<EvidenceCard | null>(null);
   const [syncedToMap, setSyncedToMap] = useState(false);
+  const [dragging, setDragging] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
-  const switchMode = (next: Mode) => {
-    setMode(next);
-    setSearchParams(next === "advanced" ? { mode: "advanced" } : {}, { replace: true });
-    setResult(null);
-    setCard(null);
-    setError(null);
-    setSyncedToMap(false);
-    setSelectedFile(null);
-    setSteps(initialSteps());
-  };
+  const runAnalysis = useCallback(
+    async (file: File) => {
+      haptic("medium");
+      setLoading(true);
+      setError(null);
+      setResult(null);
+      setCard(null);
+      setSyncedToMap(false);
 
-  const runAnalysis = useCallback(async (file: File) => {
-    setLoading(true);
-    setError(null);
-    setResult(null);
-    setCard(null);
-    setSyncedToMap(false);
-
-    try {
-      const base = initialSteps();
-      if (mode === "advanced") {
+      try {
+        const base = initialSteps();
         setSteps(setStepStatus(base, "transcribe", ["upload"]));
-      }
 
-      const analysisPromise = analyzeAudio(file);
-      if (mode === "advanced") {
+        const analysisPromise = analyzeAudio(file);
         await delay(500);
         setSteps(setStepStatus(base, "extract", ["upload", "transcribe"]));
         await delay(500);
         setSteps(setStepStatus(base, "regional", ["upload", "transcribe", "extract"]));
-      }
 
-      const analysis = await analysisPromise;
-
-      if (mode === "advanced") {
+        const analysis = await analysisPromise;
         await delay(400);
         setSteps(setStepStatus(base, "evidence", ["upload", "transcribe", "extract", "regional"]));
-      }
 
-      const evidenceCard = buildEvidenceCardFromAnalysis(analysis, "voice");
-      await syncClaimToMap(
-        analysis.claim,
-        "voice",
-        analysis.confidence,
-        evidenceCard.urgentReview,
-      );
-      setSyncedToMap(true);
+        const evidenceCard = buildEvidenceCardFromAnalysis(analysis, "voice");
+        setSyncedToMap(true);
 
-      if (mode === "advanced") {
         await delay(300);
         setSteps(PIPELINE_STEPS.map((s) => ({ ...s, status: "complete" as const })));
+        setResult(analysis);
+        setCard(evidenceCard);
+        haptic("success");
+      } catch (err) {
+        setError(err instanceof Error ? err.message : "Could not analyze voice note.");
+        setSteps((prev) => prev.map((s) => (s.status === "active" ? { ...s, status: "error" } : s)));
+        haptic("error");
+      } finally {
+        setLoading(false);
       }
+    },
+    [haptic],
+  );
 
-      setResult(analysis);
-      setCard(evidenceCard);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Could not analyze voice note.");
-      if (mode === "advanced") {
-        setSteps((prev) =>
-          prev.map((s) => (s.status === "active" ? { ...s, status: "error" } : s)),
-        );
-      }
-    } finally {
-      setLoading(false);
-    }
-  }, [mode]);
-
-  const handleSimpleUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handleInputChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
+    if (file) runAnalysis(file);
+    e.target.value = "";
+  };
+
+  const handleDrop = (e: React.DragEvent) => {
+    e.preventDefault();
+    setDragging(false);
+    const file = e.dataTransfer.files?.[0];
     if (file) runAnalysis(file);
   };
 
-  const handleAdvancedFileSelect = (file: File) => {
-    setSelectedFile(file);
-    setResult(null);
-    setCard(null);
-    setError(null);
-    setSyncedToMap(false);
-    setSteps(initialSteps());
-  };
-
   const reset = () => {
+    haptic("light");
     setResult(null);
     setCard(null);
     setError(null);
     setSyncedToMap(false);
-    setSelectedFile(null);
     setSteps(initialSteps());
   };
 
-  const simpleUpload = !card && !loading && mode === "simple";
   const showResult = card && result && !loading;
 
   return (
-    <div className={mode === "simple" ? "min-h-screen bg-gradient-to-b from-slate-950 via-slate-900 to-slate-950" : "page-shell"}>
-      <div className={`mx-auto max-w-3xl px-6 pb-20 ${mode === "simple" ? "pt-28" : "pt-10 lg:px-8"}`}>
-        {mode === "advanced" && (
-          <PageHeader
-            title="Action Cards"
-            description="Upload a WhatsApp voice note. We extract the claim, check trusted sources, and tell you what to do next."
-          />
-        )}
+    <div className="nt-screen relative">
+      <span className="nt-blob" style={{ width: 200, height: 200, top: -40, left: -60, background: "#8fa6f6" }} />
+      <span className="nt-blob" style={{ width: 180, height: 180, top: 60, right: -50, background: "#ff9db8" }} />
 
-        {mode === "simple" && !showResult && (
-          <div className="text-center text-white">
-            <p className="text-xs font-bold uppercase tracking-[0.2em] text-emerald-400">
-              Action Cards
-            </p>
-            <h1 className="mt-3 font-serif text-3xl font-medium leading-tight sm:text-4xl">
-              Is this rumor true?
-            </h1>
-            <p className="mt-3 text-sm text-slate-400">
-              Forwarded a scary voice note at 2 a.m.? One tap — we tell you what to do next.
-            </p>
-          </div>
-        )}
+      <header className="relative">
+        <p className="nt-kicker nt-kicker--news">Verify a voice note</p>
+        <h1 className="nt-h1 mt-1">
+          {showResult ? "Your Action Card" : "Voice notes"}
+        </h1>
+        <p className="mt-1 text-[14px] leading-relaxed text-body">
+          {showResult
+            ? "Here's what we heard, what we found, and what to do next."
+            : "Upload a forwarded voice note — we check trusted sources and tell you what to do."}
+        </p>
+      </header>
 
-        {showResult && mode === "simple" && (
-          <div className="mb-8 text-center text-white">
-            <p className="text-xs font-bold uppercase tracking-[0.2em] text-emerald-400">
-              Your Action Card
-            </p>
-            <h1 className="mt-2 font-serif text-2xl font-medium">Here&apos;s what to do</h1>
-          </div>
-        )}
+      {!showResult && (
+        <section className="relative nt-card p-5">
+          <PipelineSteps steps={steps} />
+        </section>
+      )}
 
-        <div
-          className={`flex rounded-xl border p-1 ${
-            mode === "simple" && !showResult
-              ? "mt-10 border-slate-700 bg-slate-800/50"
-              : "mb-8 border-[rgba(0,0,0,0.08)] bg-surface-raised"
-          }`}
-        >
-          {(["simple", "advanced"] as const).map((m) => (
-            <button
-              key={m}
-              type="button"
-              onClick={() => switchMode(m)}
-              className={`flex-1 rounded-lg px-4 py-2.5 text-sm font-semibold capitalize transition-colors ${
-                mode === m
-                  ? mode === "simple" && !showResult
-                    ? "bg-emerald-500 text-white"
-                    : "bg-white text-navy shadow-sm"
-                  : mode === "simple" && !showResult
-                    ? "text-slate-400 hover:text-white"
-                    : "text-text-muted hover:text-navy"
-              }`}
-            >
-              {m === "simple" ? "Simple" : "Advanced"}
-            </button>
-          ))}
-        </div>
-
-        {mode === "advanced" && !showResult && (
-          <>
-            <div className="card mb-6 p-6">
-              <PipelineSteps steps={steps} />
-            </div>
-            <div className="card p-6">
-              <UploadBox
-                accept="audio/*,video/*,.mp3,.wav,.m4a,.ogg,.webm,.mp4,.mov"
-                label="Drop a WhatsApp voice note"
-                description="MP3 · WAV · M4A · OGG · WEBM — max 25 MB"
-                icon="audio"
-                onFileSelect={handleAdvancedFileSelect}
-                disabled={loading}
-              />
-              <div className="mt-6 flex flex-col items-center gap-3 sm:flex-row">
-                <button
-                  type="button"
-                  onClick={() => selectedFile && runAnalysis(selectedFile)}
-                  disabled={!selectedFile || loading}
-                  className="btn-primary"
-                >
-                  {loading ? "Processing…" : "Generate Action Card"}
-                </button>
-                {selectedFile && !loading && (
-                  <p className="text-xs text-text-muted">{selectedFile.name}</p>
-                )}
-              </div>
-            </div>
-          </>
-        )}
-
-        {simpleUpload && (
-          <div className="mt-6 space-y-4">
-            <button
-              type="button"
-              onClick={() => fileInputRef.current?.click()}
-              className="flex w-full flex-col items-center gap-3 rounded-2xl border-2 border-dashed border-emerald-500/40 bg-emerald-500/10 px-6 py-14 text-white transition-colors hover:border-emerald-400/60 hover:bg-emerald-500/15"
-            >
-              <span className="text-4xl" aria-hidden>
-                🎤
-              </span>
-              <span className="text-lg font-semibold">Tap to upload voice note</span>
-              <span className="text-xs text-slate-400">WhatsApp · MP3 · M4A · MP4 video</span>
-            </button>
-            <input
-              ref={fileInputRef}
-              type="file"
-              accept="audio/*,video/*,.mp3,.wav,.m4a,.ogg,.webm,.mp4,.mov"
-              className="hidden"
-              onChange={handleSimpleUpload}
-            />
-            <Link
-              to="/call"
-              className="block w-full rounded-xl border border-slate-700 bg-slate-800/50 py-4 text-center text-sm font-semibold text-slate-200"
-            >
-              Suspicious phone call instead?
-            </Link>
-          </div>
-        )}
-
-        {loading && (
-          <div className="mt-12">
-            <LoadingSpinner label="Checking rumor against trusted sources…" />
-          </div>
-        )}
-
-        {error && (
-          <div
-            role="alert"
-            className={`mt-8 rounded-xl border px-4 py-3 text-sm ${
-              mode === "simple"
-                ? "border-red-500/30 bg-red-500/10 text-red-200"
-                : "border-secondary/30 bg-secondary/10 text-secondary"
-            }`}
+      {!showResult && !loading && (
+        <div className="relative flex flex-col gap-3">
+          <button
+            type="button"
+            onClick={() => {
+              haptic("light");
+              fileInputRef.current?.click();
+            }}
+            onDragOver={(e) => {
+              e.preventDefault();
+              setDragging(true);
+            }}
+            onDragLeave={() => setDragging(false)}
+            onDrop={handleDrop}
+            className="nt-card nt-press flex flex-col items-center gap-3 px-6 py-10 text-center"
+            style={
+              dragging
+                ? { borderColor: "var(--color-blue)", background: "var(--color-blue-soft)" }
+                : undefined
+            }
           >
-            {error}
-          </div>
-        )}
+            <span className="nt-tile nt-tile--blue" style={{ width: 64, height: 64, fontSize: 30 }} aria-hidden>
+              🎙️
+            </span>
+            <span className="text-[16px] font-extrabold text-ink">Tap to upload a voice note</span>
+            <span className="text-[12px] text-muted">
+              WhatsApp · MP3 · M4A · MP4 video — or drop a file here
+            </span>
+          </button>
+          <input
+            ref={fileInputRef}
+            type="file"
+            accept={ACCEPT}
+            className="hidden"
+            onChange={handleInputChange}
+          />
 
-        {showResult && (
-          <div className={mode === "simple" ? "mt-6" : "mt-10"}>
-            <VerificationResult
-              card={card}
-              variant={mode === "simple" ? "dark" : "light"}
-              syncedToMap={syncedToMap}
-              technicalDetails={
-                mode === "advanced" && result ? (
-                  <IntelligenceReportCard
-                    card={card}
-                    result={result}
-                    hideActionCard
-                  />
-                ) : result ? (
-                  <div className="card p-5 text-sm text-text-body">
-                    <p className="text-xs font-semibold uppercase text-text-muted">Transcript</p>
-                    <p className="mt-2 italic">&ldquo;{result.transcript}&rdquo;</p>
-                  </div>
-                ) : undefined
-              }
-            />
-            <button
-              type="button"
-              onClick={reset}
-              className={`mt-6 text-sm underline ${
-                mode === "simple" ? "text-slate-500" : "text-text-muted"
-              }`}
-            >
-              Check another voice note
-            </button>
-          </div>
-        )}
-      </div>
+          <Link
+            to="/call"
+            onClick={() => haptic("light")}
+            className="nt-btn nt-btn-soft nt-btn-block nt-press"
+          >
+            Reused image out of context?
+          </Link>
+        </div>
+      )}
+
+      {loading && (
+        <div className="relative nt-card flex flex-col items-center gap-3 p-8">
+          <span className="nt-spinner" aria-hidden />
+          <p className="text-[14px] font-semibold text-body">
+            Checking rumor against trusted sources…
+          </p>
+        </div>
+      )}
+
+      {error && (
+        <div role="alert" className="relative rounded-2xl bg-pink-soft px-4 py-3 text-[13px] font-semibold text-pink-deep">
+          {error}
+        </div>
+      )}
+
+      {showResult && (
+        <div className="relative flex flex-col gap-4">
+          <VerificationResult
+            card={card}
+            transcript={result.transcript}
+            syncedToMap={syncedToMap}
+            technicalDetails={<IntelligenceReportCard card={card} result={result} hideActionCard />}
+          />
+          <button
+            type="button"
+            onClick={reset}
+            className="nt-btn nt-btn-ghost nt-btn-block nt-press"
+          >
+            Check another voice note
+          </button>
+        </div>
+      )}
     </div>
   );
 }

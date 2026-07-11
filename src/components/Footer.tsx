@@ -1,24 +1,25 @@
 import { Link } from "react-router-dom";
-
-const footerLinks = [
-  { to: "/stress", label: "Action Cards" },
-  { to: "/screenshot", label: "Screenshots" },
-  { to: "/call", label: "Trust Circle" },
-  { to: "/trust-map", label: "Confusion Map" },
-  { to: "/disclosure", label: "Disclosure" },
-];
+import {
+  INDIVIDUAL_FOOTER,
+  PLATFORM_FOOTER,
+  ROUTES,
+} from "../config/navigation";
+import { useAudience } from "../context/AudienceContext";
+import NomaeTrustLogo from "./NomaeTrustLogo";
 
 export default function Footer() {
+  const { audience } = useAudience();
+  const footerLinks = audience === "platform" ? PLATFORM_FOOTER : INDIVIDUAL_FOOTER;
+
   return (
     <footer className="footer-dark px-6 py-12 lg:px-8">
       <div className="mx-auto flex max-w-[1200px] flex-col items-center justify-between gap-6 sm:flex-row">
-        <p className="text-sm">
-          <span className="font-medium text-white">NomaeTrust</span>
-          <span className="text-[#6b7280]">
-            {" "}
-            &copy; {new Date().getFullYear()}
-          </span>
-        </p>
+        <div className="flex items-center gap-3">
+          <Link to={ROUTES.landing} aria-label="NomaeTrust home">
+            <NomaeTrustLogo size="sm" onDark />
+          </Link>
+          <span className="text-sm text-[#6b7280]">&copy; {new Date().getFullYear()}</span>
+        </div>
         <div className="flex flex-wrap items-center justify-center gap-6">
           {footerLinks.map((link) => (
             <Link

@@ -1,5 +1,6 @@
 import { Link } from "react-router-dom";
-import ProductPreview from "./ProductPreview";
+import { ROUTES } from "../config/navigation";
+import NomaeTrustLogo from "./NomaeTrustLogo";
 
 function MountainSilhouettes() {
   return (
@@ -31,6 +32,7 @@ export default function Hero() {
       </div>
 
       <div className="relative z-10 mx-auto flex max-w-[760px] flex-col items-center px-6 pt-36 text-center sm:pt-40">
+        <NomaeTrustLogo size="lg" className="mb-4" />
         <p className="rounded-full border border-black/10 bg-white/40 px-4 py-1.5 text-xs font-medium uppercase tracking-widest text-black/70">
           Rumor → Reality → Action
         </p>
@@ -42,21 +44,19 @@ export default function Hero() {
         <p className="mx-auto mt-6 max-w-[640px] text-center text-base font-light leading-relaxed text-black/85 sm:text-lg">
           At 2 a.m., Fatima gets a frantic WhatsApp voice note: &ldquo;The food bank
           closed — don&apos;t go.&rdquo; NomaeTrust turns rumors into Action Cards with
-          plain-language next steps, multilingual sharing, and a Family Trust Circle
-          for suspicious calls.
+          plain-language next steps, multilingual sharing, and Context Trace for
+          reused images taken out of context.
         </p>
 
         <div className="mt-10 flex flex-col items-center gap-4 sm:flex-row">
-          <Link to="/stress" className="btn-primary w-full sm:w-auto">
-            Try Action Cards
+          <Link to={ROUTES.loginIndividual} className="btn-primary w-full sm:w-auto">
+            Sign in — individuals
           </Link>
-          <Link to="/call" className="btn-secondary w-full sm:w-auto">
-            Verify a call
+          <Link to={ROUTES.loginPlatform} className="btn-secondary w-full sm:w-auto">
+            Sign in — companies
           </Link>
         </div>
       </div>
-
-      <ProductPreview />
     </section>
   );
 }

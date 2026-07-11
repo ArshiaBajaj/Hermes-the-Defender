@@ -9,6 +9,7 @@ import {
   shouldFallbackToDemoMode,
   toUserFacingOpenAIError,
 } from "../services/openaiClient.js";
+import { resolveClaimLocation } from "../services/claimGeolocation.js";
 import { analyzeRegionalIntelligence } from "../services/regionalIntelligence.js";
 import { extractTextFromImage } from "../services/vision.js";
 import { transcribeAudio } from "../services/whisper.js";
@@ -47,7 +48,9 @@ function isImageFile(mimetype: string, originalname: string): boolean {
 
 const upload = multer({
   storage: multer.memoryStorage(),
-  limits: { fileSize: 25 * 1024 * 1024 },
+  limits: {
+    fileSize: process.env.VERCEL ? 4 * 1024 * 1024 : 25 * 1024 * 1024,
+  },
 });
 
 const router = Router();
@@ -67,17 +70,30 @@ async function runAnalysisPipeline(
 
   const bandToRisk = { low: "low", medium: "medium", high: "high" } as const;
 
-  addClaim({
+  const analysisOutcome =
+    evidence.verificationOutcome === "verified"
+      ? "verified"
+      : evidence.verificationOutcome === "not_verified"
+        ? "not_verified"
+        : "inconclusive";
+
+  const mapClaim = addClaim({
     text: claim,
     source: sourceType,
     confidence,
-    status: status === "verified" ? "verified" : "pending",
-    location: {
-      lat: 33.749,
-      lng: -84.388,
-      label: regionalIntelligence.locations.join(", ") || "Atlanta, GA",
-    },
+    location: resolveClaimLocation(
+      `${transcript} ${claim}`,
+      regionalIntelligence.locations,
+      claim,
+    ),
+    locationHints: regionalIntelligence.locations,
     urgentReview: evidence.urgentReview,
+    category: regionalIntelligence.claimCategory,
+    analysisOutcome,
+    analysisConfidence: evidence.verificationOutcomeConfidence ?? confidence,
+    sourceReferences: evidence.sourceReferences,
+    primaryActionLabel: evidence.primaryActionLabel,
+    primaryActionUrl: evidence.primaryActionUrl,
   });
 
   return {
@@ -85,6 +101,7 @@ async function runAnalysisPipeline(
     claim,
     confidence,
     status,
+    mapClaimId: mapClaim.id,
     regionalIntelligence,
     evidenceCard: {
       summary: evidence.summary,
@@ -100,6 +117,8 @@ async function runAnalysisPipeline(
       translations: evidence.translations,
       urgentReview: evidence.urgentReview,
       riskLevel: bandToRisk[evidence.confidenceBand],
+      verificationOutcome: evidence.verificationOutcome,
+      verificationOutcomeConfidence: evidence.verificationOutcomeConfidence,
     },
     demoMode: false as const,
   };
@@ -111,7 +130,11 @@ router.post(
     upload.single("audio")(req, res, (err) => {
       if (err instanceof multer.MulterError) {
         if (err.code === "LIMIT_FILE_SIZE") {
-          res.status(400).json({ error: "Audio file must be under 25 MB" });
+          res.status(400).json({
+            error: process.env.VERCEL
+              ? "Audio file must be under 4 MB on cloud deploy"
+              : "Audio file must be under 25 MB",
+          });
           return;
         }
         res.status(400).json({ error: err.message });
@@ -160,14 +183,16 @@ router.post(
         regionalIntelligence,
         demo.confidence,
       );
-      addClaim({
+      const mapClaim = addClaim({
         text: demo.claim,
         source: "voice",
         confidence: demo.confidence,
         urgentReview: true,
+        analysisOutcome: "inconclusive",
       });
       res.json({
         ...demo,
+        mapClaimId: mapClaim.id,
         demoReason,
         regionalIntelligence,
         evidenceCard: {
@@ -184,6 +209,8 @@ router.post(
           translations: evidence.translations,
           urgentReview: evidence.urgentReview,
           riskLevel: evidence.confidenceBand,
+          verificationOutcome: evidence.verificationOutcome,
+          verificationOutcomeConfidence: evidence.verificationOutcomeConfidence,
         },
       });
     }
