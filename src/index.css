@@ -338,6 +338,11 @@ body {
   .nt-island {
     display: block;
   }
+  /* desktop: size the home hero to the phone frame (not the browser window) so
+     the orb stays centered in the first screen and clears the dock */
+  .nt-shazam-hero {
+    min-height: calc(min(880px, 100dvh - 48px) - 136px);
+  }
 }
 
 .nt-scroll {
@@ -731,8 +736,7 @@ body {
   --shazam-link: #ffffff;
   position: relative;
   z-index: 1;
-  min-height: 100dvh;
-  min-height: 100svh;
+  min-height: 100%;
   display: flex;
   flex-direction: column;
   gap: 16px;
